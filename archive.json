@@ -1,6 +1,6 @@
 {
   "magic": "E!vIA5L86J2I",
-  "timestamp": "2026-11-08T05:09:15.066969+00:00",
+  "timestamp": "2026-12-10T13:43:10.358096+00:00",
   "repo": "wilaw/moqt-ssts",
   "labels": [
     {
@@ -95,6 +95,54 @@
       "body": "At Seattle you took the action to write up the source-id track property that links Top-N output to SSTS. Here is a proposal for its definition, because the same property can also answer the question the SWITCH_FROM PR leaves open: \"Group Aligned mode is effective when the activating and suspending Tracks use aligned Group IDs\", with aligned undefined, and Group Aligned is now the only mode staying in core.\n\nProposed definition. SOURCE_ID is a Track Property, set by the publisher, immutable for the life of the track, and opaque to relays: they forward it and never act on it. Tracks that share a SOURCE_ID value within a namespace make the promise that section 4 of this draft already assumes: (1) they carry the same source content; (2) they are group-aligned: a Group ID names the same span of media time on every track in the set, so group boundaries coincide, including any short group a publisher inserts at a splice; (3) each Group is decodable from its first Object without reference to earlier Groups. It says nothing about bitrate ordering, codec, or which rendition is which; that stays in the catalog.\n\nWho consumes it. SSTS: a subscriber can populate a switching set from the tracks that share a SOURCE_ID instead of from application knowledge, and a publisher-assigned set (the PUBLISH_OK path) should only group tracks that share one. Top-N: the per-user selection output carries the SOURCE_ID, so SSTS can switch within it; that is the two-dimensional grid from the Thursday discussion, and neither algorithm changes. SWITCH_FROM: a subscriber that sees the same SOURCE_ID on the activating and suspending tracks knows Group Aligned applies; otherwise it should expect a gap or an overlap. The SWITCH_FROM text can then define \"aligned Group IDs\" as (2) plus (3) and point here, and the relay learns nothing, which was the room's condition.\n\nRelationship to the MSF catalog. altGroup says that equal-numbered groups overlap, which is weaker than (2). A catalog can carry the same id so a player can read it before it subscribes; I would raise that tightening with the MSF editors separately.\n\nWhy I care. Our live channels splice cohort ad tracks into content tracks at group boundaries: 0.5 s groups, with a short group at each splice because real ads run 29.8 to 30.2 s. The alignment holds by construction, but today nothing in MOQT or MSF lets the publisher say so to the player.\n",
       "createdAt": "2026-11-05T15:40:41Z",
       "updatedAt": "2026-11-05T15:40:41Z",
+      "closedAt": null,
+      "comments": []
+    },
+    {
+      "number": 9,
+      "id": "I_kwDOToLYrc8AAAABmXc3RA",
+      "title": "How to handle start-up when the first decision is made mid-group",
+      "url": "https://github.com/wilaw/moqt-ssts/issues/9",
+      "state": "OPEN",
+      "author": "wilaw",
+      "authorAssociation": "OWNER",
+      "assignees": [],
+      "labels": [],
+      "body": "Assuming a client starts by \n\nSUBSCRIBE Blue (Set 1, N=3)\nSUBSCRIBE Green (Set 1, N=3)\nSUBSCRIBE Orange (Set 1, N=3)\n\nThe moment it issues the last SUBSCRIBE, the server should begin executing the SSTS algorithm. But this will most of the time be in the middle of a group. In the example below, the server decides that green is the track it should start with. The server now has two options. Option A is to wait for the start of the next group. This is the simplest, but it could involved a delay of several seconds before the client receives data. Option B is to return two responses to the client. The first is a fill-fetch stream containing the portion of the current group which has already been cached, alongside the streams containing the live portion of the track. \n\n<img width=\"710\" height=\"529\" alt=\"Screenshot 2026-12-08 at 12 21 23\" src=\"https://github.com/user-attachments/assets/ab977aeb-2c15-438a-a8d2-2abdd231d42f\" />\n\nQuestions:\n1. Which option should we pursue?\n2. If B, then do we need some type of signal to the client to tell it that we are sending a fill-fetch stream? if a signal, then how do we guarantee that it gets to the client before the fill-fetch stream does? An argument against a signal is that the client already has sufficient information to handle the fill-fetch. if the Green subscribe stream  arrives first, the client can inspect the Objects and see that it does not start with Object 0. Since each group MUST start with Object 0,  it knows it must buffer that data and wait for the fill-fetch stream, which will contain Object 0. ",
+      "createdAt": "2026-12-08T11:30:47Z",
+      "updatedAt": "2026-12-08T11:30:47Z",
+      "closedAt": null,
+      "comments": []
+    },
+    {
+      "number": 10,
+      "id": "I_kwDOToLYrc8AAAABmY4vew",
+      "title": "How to handle mis-alignment in tracks at switch time.",
+      "url": "https://github.com/wilaw/moqt-ssts/issues/10",
+      "state": "OPEN",
+      "author": "wilaw",
+      "authorAssociation": "OWNER",
+      "assignees": [],
+      "labels": [],
+      "body": "SSTS switches take place at group boundary of the currently selected track. If the group boundary of the target track arrived ahead of the active track, then we need to execute a fill-fetch response to return the portion of the target track which has already been received. IN the example below, the server is switching from the blue track to the green at time T. \n\n<img width=\"913\" height=\"483\" alt=\"Screenshot 2026-12-08 at 13 40 31\" src=\"https://github.com/user-attachments/assets/bd6dba7b-ac46-44a5-b17c-d85f86e59381\" />\n\n\nIN the case where the target track is lagging the currently active track, then there is no choice but to wait  for the next group boundary to arrive. The gap in delivery needs to be absorbed by the client buffer. \n\n<img width=\"933\" height=\"510\" alt=\"Screenshot 2026-12-08 at 13 48 47\" src=\"https://github.com/user-attachments/assets/d1553037-f34b-475d-b044-2d4b753a5f7a\" />\n\n",
+      "createdAt": "2026-12-08T12:49:13Z",
+      "updatedAt": "2026-12-08T12:49:13Z",
+      "closedAt": null,
+      "comments": []
+    },
+    {
+      "number": 11,
+      "id": "I_kwDOToLYrc8AAAABmaH5IQ",
+      "title": "Do we need a notification to the client that a switch as been made?",
+      "url": "https://github.com/wilaw/moqt-ssts/issues/11",
+      "state": "OPEN",
+      "author": "wilaw",
+      "authorAssociation": "OWNER",
+      "assignees": [],
+      "labels": [],
+      "body": "With each switch, the client will receive a PUBLISH_STATE_NOTIFY message that the PAUSED state has changed. \nThere can be a race condition between this notification and the new subscribe (or fill-fetch) content arriving at the client, so the client may only receive this message after the switched content has been received. \n\nHowever, the client can  (and MUST) inspect the incoming objects and ascertain their Group ID, Object ID and Track ID. This should be sufficient to determine that as switch has been made and to insert a new init segment if necessary, or adjust the client side telemetry to track the new quality level.\n\nIs any other messaging required?\n - that a new switching set is now active? \n - that an item as been removed from the switching set?",
+      "createdAt": "2026-12-08T13:53:42Z",
+      "updatedAt": "2026-12-08T13:53:42Z",
       "closedAt": null,
       "comments": []
     }
