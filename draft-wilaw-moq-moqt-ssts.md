@@ -47,7 +47,7 @@ author:
     email: gsimon@synamedia.com
 
 normative:
-  MOQT: I-D.draft-ietf-moq-transport-19
+  MOQT: I-D.draft-ietf-moq-transport-23
 
 --- abstract
 
@@ -67,23 +67,30 @@ complimentary set of rules for subscriber behavior and publisher behavior.
 This specification defines a default algorithm - type 0. Other algorithms are referenced in the
 "SSTS Algorithms" registry ({{iana-ssts-algorithms}}).
 
-SSTS is implemented as a MOQT Extension (See {{MOQT}} Sect 3.2).
+SSTS is a MOQT extension (see Section 6.3.2 of {{MOQT}}).
 
 # Conventions and Definitions
 
 {::boilerplate bcp14-tagged}
+
+> Implementation note (to be removed before publication): This document uses
+> MOQT draft-23 as its baseline. The common switching procedure depends on
+> SWITCH_FROM as proposed in
+> [MOQT PR #2070](https://github.com/moq-wg/moq-transport/pull/2070), which is
+> not part of draft-23.
 
 # Extension negotiation
 
 During MOQT SETUP, an endpoint communicates which SSTS algorithms it supports by passing the
 SSTS_ALGORITHMS Setup Option {{ssts-algorithms}}.
 
-The absence of the SSTS_ALGORITHMS setup option, or an SSTS_ALGORITHMS setup option
-with an empty list, prohibits the use of SSTS.
+A subscriber MUST use only an algorithm advertised by both endpoints in
+SSTS_ALGORITHMS. If either endpoint omits the option or sends an empty list,
+the endpoints MUST NOT use SSTS on the session.
 
 ## SSTS_ALGORITHMS {#ssts-algorithms}
 This specification defines a new MOQT Setup Option called SSTS_ALGORITHMS. The SSTS_ALGORITHMS
-option (Option Type 0x09) communicates the list of SSTS algorithms which the endpoint supports.
+option (Option Type 0x0D) communicates the list of SSTS algorithms which the endpoint supports.
 Supported algorithms are serialized as a sequence of varints. Returning an empty sequence is
 acceptable and indicates that SSTS is not supported. Algorithms are registered in the SSTS-Algorithms
 registry (see {{iana-ssts-algorithms}}).
@@ -93,47 +100,168 @@ registry (see {{iana-ssts-algorithms}}).
 The subscriber is responsible for grouping tracks into switching sets based on application-level
 knowledge. A switching set is a collection of tracks representing the same content encoded at
 different throughput levels, typically from a single source. Tracks within a switching set are
-time-aligned at certain group boundaries, allowing the publisher to switch between tracks at these
-boundaries while ensuring the subscriber receives uninterrupted content from the set. The publisher
-selects exactly one track per switching set to forward at any given time.
+aligned by Group ID at switching boundaries. A publisher forwards at most one
+track from a switching set for any given Group ID.
 
-Subscribers can create switching sets through three methods. All support single or multiple
-switching sets and result in identical publisher behavior:
+The switching algorithm selects a track, or selects no track. All algorithms use
+the subscription management and switching procedure defined in this section.
+The publisher MUST use the procedure in {{executing-switches}} to act on the
+algorithm's selection.
 
-* Individual SUBSCRIBE: the subscriber sends a separate SUBSCRIBE message for each track,
-  and appends the SWITCHING_SET_ASSIGNMENT parameter to assign the track to a switching set.
+A subscriber assigns a subscription to a switching set in one of two ways:
 
-* SUBSCRIBE_TRACKS: the subscriber sends a SUBSCRIBE_TRACKS message. For each matching
-  track, the publisher will issue a PUBLISH message. The subscriber assigns tracks to switching sets
-  by appending the SWITCHING_SET_ASSIGNMENT parameter to the PUBLISH_OK message.
+* For an individual SUBSCRIBE, the subscriber includes SWITCHING_SET_ASSIGNMENT
+  and PAUSED=1 in SUBSCRIBE.
+* For a subscription initiated with PUBLISH, the subscriber accepts a paused
+  PUBLISH with PUBLISH_OK, then sends SWITCHING_SET_ASSIGNMENT in a
+  REQUEST_UPDATE on the same subscription stream. If the subscriber uses
+  SUBSCRIBE_TRACKS to discover the tracks, it includes PAUSED=1 in
+  SUBSCRIBE_TRACKS so that the resulting subscriptions start paused.
 
-* PUBLISH: the publisher sends a PUBLISH message. The subscriber assigns tracks to switching sets
-  by appending the SWITCHING_SET_ASSIGNMENT parameter to the PUBLISH_OK message.
+In both cases, tracks are grouped into a switching set by specifying the same
+Switching Set ID and Algorithm ID. A switching set is scoped to one MOQT session
+and one subscriber. The publisher MUST reject an assignment that specifies a
+different Algorithm ID from that of an existing set.
 
-In all cases, tracks are grouped into a switching set by specifying the same switching set ID.
+## Subscription management {#ssts-subscription-management}
+
+An SSTS member subscription uses an open-ended subscriber-requested
+LOCATION_FILTER. The subscriber MAY omit the filter or specify a start at a
+Group boundary, either as a relative start or as an absolute location with
+Object ID 0. These restrictions also apply to subsequent updates. An SSTS
+member subscription MUST NOT use explicitly supplied SWITCH_FROM or
+FILL_PARAMETERS. After assignment, the subscriber MUST NOT change PAUSED
+directly. The publisher MUST reject an assignment or update that would violate
+these restrictions using the applicable MOQT error handling.
+
+Assigning a subscription to a switching set authorizes the publisher to change
+its effective LOCATION_FILTER and PAUSED state and to open SSTS fill fetch
+streams. The assignment is the subscriber's request for those state changes
+under Section 9.10 of {{MOQT}}. The publisher MUST retain the requested start separately
+from its effective filter, resolving relative starts as specified by {{MOQT}}.
+It MAY replace a temporary SSTS start or end when it selects that subscription
+again. Subscription and fill delivery MUST respect the subscriber-requested
+start, authorization, and other object filters.
+
+Before accepting a first assignment, the publisher MUST ensure that the
+subscription is paused and that it has sent no Objects on it. The publisher
+keeps the subscription paused until selected. A relay SHOULD keep upstream
+subscriptions for all members unpaused.
+
+A subscriber can add a member by assigning a subscription to the set, and can
+remove a member by canceling its subscription. When a member subscription ends,
+the publisher MUST remove it from the set. The publisher deletes the set when
+its last member leaves.
+
+Each algorithm defines when selection is enabled and how the subscriber can
+control that state, if applicable. When selection is disabled, the publisher
+MUST cancel any pending switch and continue current delivery, subject to the
+subscription's lifetime and filters. An enabled algorithm can select no track,
+which pauses delivery as described in {{executing-switches}}.
+
+## Executing a track selection {#executing-switches}
+
+Selecting the current track leaves delivery in place. Selecting no track cancels
+any pending switch and pauses the currently selected subscription. If there is
+no current track, the publisher starts the selected subscription at an eligible
+Group boundary and reports the effective state with PUBLISH_STATE_NOTIFY. After
+a pause or the loss of a member, that boundary MUST be later than every Group
+the publisher already started delivering from the set.
+
+To switch between members, the publisher MUST use the MOQT SWITCH_FROM
+transition procedure on the existing target subscription, with Existing Request
+ID set to the current subscription's initial Request ID and Switch Timeout set
+to 0 (publisher-chosen). This is a local invocation of the transition procedure.
+The publisher sends the resulting PUBLISH_STATE_NOTIFY messages on the existing
+subscription streams. There is no new SUBSCRIBE, REQUEST_UPDATE, or request
+acknowledgment for the switch.
+
+The publisher keeps at most one pending switch per set. While it is pending,
+the publisher MUST continue normal delivery on the current subscription without
+holding back its next Group for the target. A change in the selected target or
+the end of either participating subscription cancels the attempt. Selecting the
+same pending target does not restart the timeout.
+
+### Choosing the transition Group {#ssts-transition-group}
+
+A transition Group N MUST be eligible under the target's subscriber-requested
+start and MUST be greater than every Group already started on the switching set,
+including on a fill fetch stream. The publisher MUST check that condition again
+when it executes the switch. A temporary end from an earlier switch does not
+limit this choice.
+
+If the publisher can fill from the start of an eligible Group through the
+target's current Largest Object, it MUST use the earliest such Group and open
+a fill fetch stream as described in {{ssts-fill}}. Otherwise, it invokes the
+non-fill SWITCH_FROM procedure with Next Group as the target start, intersected
+with the subscriber-requested range. Next Group is LOCATION_FILTER type 0x01
+with StartGroup set to 0, resolved when the attempt begins. If the current
+subscription starts a candidate Group before the target is ready, the publisher
+continues looking for a later eligible Group until the timeout expires.
+
+### Applying the switch {#ssts-apply-switch}
+
+At the handoff, the publisher applies the two effective subscription changes
+together. It caps the old subscription at the end of Group N-1 and allows
+delivery within that cap to finish. If that range is empty, it instead sets
+PAUSED to 1. It enables delivery on the target starting at {N, 0}, or partitions
+that delivery between fill and live delivery as specified in {{ssts-fill}}.
+It MUST send PUBLISH_STATE_NOTIFY on both subscriptions with their changed
+effective LOCATION_FILTER and PAUSED values, as applicable. It MUST also
+notify the subscriber when selection of no track pauses delivery.
+PUBLISH_STATE_NOTIFY MUST include LARGEST_OBJECT when known, as specified in
+Section 9.10 of {{MOQT}}.
+
+If the attempt times out or otherwise fails before the handoff, the publisher
+discards the attempt and leaves both subscriptions in their existing states.
+It does not send PUBLISH_DONE with SWITCH_FAILED for a publisher-initiated SSTS
+attempt. Both subscriptions remain available for a later selection, subject to
+their normal lifetimes.
+
+### Fill-assisted handoff {#ssts-fill}
+
+At the handoff, the publisher snapshots the target's Largest Object as H. It
+MUST be able to serve the fill range from {N, 0} through H and MUST restrict the
+range to objects allowed by the subscriber. The publisher sets the live
+LOCATION_FILTER to start immediately after H and reports that filter in
+PUBLISH_STATE_NOTIFY. The associated fill fetch stream delivers the preceding
+range, beginning at {N, 0}. The publisher MUST NOT deliver that range again on
+the live subscription as part of this handoff.
+
+For an SSTS fill, FETCH_HEADER MUST carry the target subscription's initial
+Request ID. The subscriber MUST accept such a fill stream on an SSTS member
+subscription and associate it with that subscription using this ID. Several
+successive fills can refer to the same subscription. Each QUIC stream has its
+own fill delivery state, and notifications and fill streams can arrive in
+either order. The publisher MUST send a fill only when it executes a handoff.
+
+For example, if the old rendition has started Group 101 and the target has
+Objects through {102, 5}, the publisher can end the old rendition at Group 101,
+fill {102, 0} through {102, 5} on the target, and start live target delivery at
+{102, 6}.
 
 # SWITCHING_SET_ASSIGNMENT Parameter {#switching-set-assignment-param}
 
 This extension defines a new MOQT Parameter named SWITCHING_SET_ASSIGNMENT.
 
-The SWITCHING_SET_ASSIGNMENT parameter (Parameter Type 0x41) MAY appear in a SUBSCRIBE,
-REQUEST_UPDATE, or PUBLISH_OK message. This parameter assigns a subscription to a SSTS
-switching set and specifies the algorithm to be used for switching. Each algorithm MAY
-extend the serialization to pass additional fields.
+The SWITCHING_SET_ASSIGNMENT parameter (Parameter Type 0x41) MAY appear in
+SUBSCRIBE or in REQUEST_UPDATE on a subscription stream. This parameter assigns
+a subscription to a switching set and identifies its algorithm. The algorithm
+definition specifies any fields that follow the common fields below.
 
 ~~~
 SWITCHING_SET_ASSIGNMENT {
-  Switching set ID (vi64),
-  Algorithm ID (vi64)
+  Switching Set ID (vi64),
+  Algorithm ID (vi64),
+  [Algorithm-specific fields (...)]
 }
 ~~~
 
 * Switching set ID: Integer identifying the switching set. A track MUST only be assigned
   to one switching set at a time. If a subscription attempts to assign a track that is
-  already assigned to a different switching set, the publisher MUST reject the subscription
-  with a Parameter Error.
-* Algorithm ID: integer identifying the SSTS algorithm to be used.
-
+  already assigned to a different switching set, the publisher MUST reject the
+  request with REQUEST_ERROR.
+* Algorithm ID: Integer identifying the algorithm that selects the track.
 
 # Default switching algorithm
 
@@ -145,7 +273,7 @@ This algorithm extends the base definition of the SWITCHING_SET_ASSIGNMENT param
 
 ~~~
 SWITCHING_SET_ASSIGNMENT {
-  Switching set ID (vi64),
+  Switching Set ID (vi64),
   Algorithm ID (vi64),
   Throughput threshold (vi64),
   Set throughput weight (vi64),
@@ -167,12 +295,13 @@ SWITCHING_SET_ASSIGNMENT {
   switching set specify different weight values, the publisher MUST use the value from
   the most recently received message for that set.
 
-* Activate switching: Integer, when set to 0, pauses SSTS switching for this set. When set
-  to N, the publisher activates or resumes switching as soon as the number of tracks assigned to
-  the switching set is >= N. Activation takes effect when an Object is received or published
-  on a Group larger than previously largest Group. When multiple subscriptions in the same
-  switching set specify different activate values, the publisher MUST use the value from the
-  most recently received message for that set.
+* Activate switching: Zero disables selection. A positive value N enables
+  selection once at least N member subscriptions are established. Selection
+  begins when the publisher receives or publishes an Object in a Group larger
+  than any previously observed for the set. The subscriber can set this field
+  in a REQUEST_UPDATE on any member subscription. The publisher MUST use the
+  most recently accepted value for the set and MUST decrement that value by
+  one when a member subscription ends, with a floor of zero.
 
 * Set rank: Degradation priority when bandwidth is constrained, expressed as an 8-bit unsigned
   integer (0-255). Default is 0. Lower values indicate higher priority (protected from degradation).
@@ -180,48 +309,10 @@ SWITCHING_SET_ASSIGNMENT {
   specify different rank values, the publisher MUST use the value from the most recently received
   message for that set.
 
-## Subscriber behavior
+## Bandwidth Allocation {#allocation-algorithm}
 
-The subscriber follows the general rules {{ssts-general-requirements}} for switching set establishment.
-
-The subscriber sets activate switching = N, where N is the number of tracks that will be assigned to that
-switching set.
-
-To modify an established switching set, the subscriber can
-
-* Add a track to an existing set: send SUBSCRIBE or PUBLISH_OK with a SWITCHING_SET_ASSIGNMENT parameter
-  referencing an existing set.
-* Remove a track from a set: unsubscribe from that track.
-* Pause SSTS: Send REQUEST_UPDATE for any track assigned to that set with a SWITCHING_SET_ASSIGNMENT
-  parameter defining activate = 0.
-* Resume SSTS: Send REQUEST_UPDATE for any track assigned to that set with a SWITCHING_SET_ASSIGNMENT
-  parameter defining activate switching = N, where N is the number of tracks assigned to that switching set.
-
-## Publisher behavior
-
-When the publisher receives a subscription with SWITCHING_SET_ASSIGNMENT:
-
-1. Add the subscription to the specified switching set, creating the set if needed.
-2. Set Forward state to 0 for the new subscription, irrespective of the forward state received from the
-   SUBSCRIBE or PUBLISH_OK.
-3. Store 'throughput threshold' as a property of the subscription.
-4. Store 'Set throughput weight', 'Set rank' and 'Activate switching' as properties of the set.
-5. If the number of tracks assigned to the set with active subscriptions >= the activate switching value,
-   then begin active track selection by applying the bandwidth allocation algorithm {{allocation-algorithm}}
-   when an Object is received or published on a Group larger than previously largest Group.
-
-If the publisher receives a PUBLISH_DONE message, or an UNSUBSCRIBE for a subscription that was
-previously added to a switching set, then it MUST remove that subscription from the switching set
-and continue to process the switching across the remaining subscriptions within that set. The value of
-'activate switching' MUST be decremented by one, while maintaining a floor of zero.
-
-If all tracks are removed from a previously established switching set, then that set is
-considered deleted and is removed from the bandwidth allocation algorithm.
-
-Publishers SHOULD maintain a forward=1 upstream state (if any) on all tracks within a switching set,
-irrespective of their downstream forwarding state.
-
-### Bandwidth Allocation {#allocation-algorithm}
+Algorithm 0 selects a track using the following bandwidth allocation procedure.
+It passes each selection, including a null selection, to {{executing-switches}}.
 
 The publisher maintains:
 - 'B_total': Estimated downstream bandwidth capacity for the subscriber connection in kbps. The
@@ -266,8 +357,6 @@ for each distinct set.rank value r present among active switching sets, in ascen
   until ( active is empty OR saturated is empty )
   for each set with set.rank == r:
     B_remaining -= (set.selected != null) ? set.selected.throughput_threshold : 0
-for each track in a switching set:
-  set forward state = (track == set.selected)
 ~~~
 
 A switching set that is the only one at its rank receives up to the entirety of
@@ -291,8 +380,8 @@ as many rounds as there are switching sets sharing that rank. Since a switching 
 typically contains a small number of tracks, this adds negligible computational cost
 compared to a single-pass allocation.
 
-If the allocated throughput for a set is lower than the lowest throughput threshold of any
-track in that set, then no data from that set is forwarded.
+If the allocated throughput for a set is lower than the lowest throughput
+threshold of any track in that set, the selection is null.
 
 # Security Considerations
 This document relies on the session security properties of {{MOQT}} and does
@@ -303,19 +392,14 @@ not confidentiality or integrity.
 ## Asymmetric Resource Exhaustion via Switching Set Fan-out
 A subscriber can assign a large number of high-bitrate tracks to a single
 switching set while consuming little or no downstream bandwidth. Because
-publishers SHOULD maintain a forward=1 upstream state on all tracks within a
-switching set irrespective of their downstream forwarding state (see
-{{ssts-general-requirements}}), a publisher can be induced to fetch and cache
+relays SHOULD keep upstream subscriptions for all members unpaused (see
+{{ssts-subscription-management}}), a publisher can be induced to fetch and cache
 a large volume of upstream content while forwarding little or nothing to the
 subscriber.
 
-This is functionally equivalent to a subscriber issuing individual SUBSCRIBE
-messages with Forward=0 for a large number of tracks, and is therefore a
-pre-existing risk in MOQT rather than one introduced by this extension.
-Switching sets do make the pattern easier to trigger, since a single
-SWITCHING_SET_ASSIGNMENT parameter can fan out to many tracks that a
-publisher must actively fetch upstream. As with the general MOQT case, this
-SHOULD be mitigated by general-purpose protections at the publisher and any
+Each assignment adds one subscription, and a switching set can have many
+members. As with the general MOQT case, the resulting imbalance SHOULD be
+mitigated by general-purpose protections at the publisher and any
 intermediate nodes performing the switching, such as per-subscriber limits on
 the number and aggregate bitrate of concurrently subscribed tracks, quotas on
 upstream fetch and cache resources, and monitoring for subscribers whose
@@ -334,31 +418,24 @@ track once `set.target` meets or exceeds its declared threshold, an
 inflated threshold ensures the track is effectively never selected for
 downstream delivery.
 
-Combined with the upstream forward=1 requirement described above, this
-allows a subscriber to cause a publisher to continuously fetch and cache a
-track's full upstream bitrate while never delivering any of it downstream.
-This is functionally equivalent to a subscriber issuing a SUBSCRIBE with
-Forward=0 for that track, and represents the same category of risk as the
-attack described above, disguised as switching set membership rather than an
-explicit non-forwarding subscription.
-
-Since MOQT already permits Forward=0 subscriptions as a normal feature, this
-document does not define new protocol-level defenses against a
-misrepresented Throughput Threshold. Publishers MAY apply the general-purpose
-resource protections described above, and MAY treat a declared Throughput
-Threshold that is grossly inconsistent with a track's observed or announced
-encoding bitrate as a signal for additional scrutiny of that subscriber.
+An unpaused upstream subscription can therefore continue consuming receive
+bandwidth and cache space indefinitely while the relay delivers none of its
+Objects downstream. Publishers MAY apply the resource protections described
+above and MAY use a gross mismatch between the declared threshold and the
+track's observed or announced bitrate as a signal for additional scrutiny.
 
 # IANA Considerations
 
 ## SSTS_ALGORITHMS Setup Option
 
 IANA is requested to add the following entry to the "Setup Options"
-registry (Section 15.4 of {{MOQT}}):
+registry (Section 16.4 of {{MOQT}}):
 
 | Type | Name                   | Specification  |
 |------|------------------------|----------------|
-| 0x09 | SSTS_ALGORITHMS  | This document  |
+| 0x0D | SSTS_ALGORITHMS  | This document  |
+
+The proposed value 0x0D supports experimentation before IANA assignment.
 
 SSTS_ALGORITHMS is a Setup Option (see {{ssts-algorithms}}) that an
 endpoint includes in its SETUP message to indicate support for the
@@ -367,7 +444,7 @@ SSTS extension defined in this document.
 ## SWITCHING_SET_ASSIGNMENT Parameter
 
 IANA is requested to add the following entry to the "Message Parameters"
-registry (Section 15.7 of {{MOQT}}):
+registry (Section 16.7 of {{MOQT}}):
 
 | Parameter Type | Parameter Name  | Specification  |
 |------|------------------------|----------------|
