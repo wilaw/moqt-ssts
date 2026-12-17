@@ -1,6 +1,6 @@
 {
   "magic": "E!vIA5L86J2I",
-  "timestamp": "2026-12-10T13:43:10.358096+00:00",
+  "timestamp": "2026-12-17T05:06:01.657700+00:00",
   "repo": "wilaw/moqt-ssts",
   "labels": [
     {
@@ -143,6 +143,22 @@
       "body": "With each switch, the client will receive a PUBLISH_STATE_NOTIFY message that the PAUSED state has changed. \nThere can be a race condition between this notification and the new subscribe (or fill-fetch) content arriving at the client, so the client may only receive this message after the switched content has been received. \n\nHowever, the client can  (and MUST) inspect the incoming objects and ascertain their Group ID, Object ID and Track ID. This should be sufficient to determine that as switch has been made and to insert a new init segment if necessary, or adjust the client side telemetry to track the new quality level.\n\nIs any other messaging required?\n - that a new switching set is now active? \n - that an item as been removed from the switching set?",
       "createdAt": "2026-12-08T13:53:42Z",
       "updatedAt": "2026-12-08T13:53:42Z",
+      "closedAt": null,
+      "comments": []
+    },
+    {
+      "number": 12,
+      "id": "I_kwDOToLYrc8AAAABpLKxXg",
+      "title": "Leverage MOQT SWITCH_FROM parameter",
+      "url": "https://github.com/wilaw/moqt-ssts/issues/12",
+      "state": "OPEN",
+      "author": "wilaw",
+      "authorAssociation": "OWNER",
+      "assignees": [],
+      "labels": [],
+      "body": "Deterministic SWITCH_FROM for Group-aligned tracks- [#2070](https://github.com/moq-wg/moq-transport/pull/2070) - introduces a new parameter for switching between tracks.\n\nThis is something we can leverage for SSTS\n1. It gives a standard switching behavior whether implemented on the client or the server\n2. It provides consistent signalling to the client that a switch has occurred.\n\nWhen used by SSTS, there will be no parameter sent by the client, however the SSTS logic will generate behavior that is consistent with the relay executing a series of requests as if it had received new subscriptions with the SWITCH_FROM and LOCATION_FILTER parameters in place. We need to define as part of SSTS how SWITCH_FROM is called and which LOCATION_FILTER values should be invoked. ",
+      "createdAt": "2026-12-16T17:04:36Z",
+      "updatedAt": "2026-12-16T17:55:46Z",
       "closedAt": null,
       "comments": []
     }
@@ -346,6 +362,32 @@
       "mergeCommit": {
         "oid": "bd4e8d1ac087c5370b621967a9e79ed5d4d09fb9"
       },
+      "comments": [],
+      "reviews": []
+    },
+    {
+      "number": 13,
+      "id": "PR_kwDOToLYrc8AAAABXe8t6g",
+      "title": "Use SWITCH_FROM as the basis for switching",
+      "url": "https://github.com/wilaw/moqt-ssts/pull/13",
+      "state": "OPEN",
+      "author": "wilaw",
+      "authorAssociation": "OWNER",
+      "assignees": [],
+      "labels": [],
+      "body": "Closes #12.\n\nUpdate SSTS to use MOQT draft-23 and define one publisher-driven switching\nprocedure for every SSTS algorithm. The subscriber establishes the switching\nset and chooses its algorithm. The algorithm controls activation and selects\nthe next track. The publisher applies the `SWITCH_FROM` transition procedure\non the existing subscriptions and reports effective delivery changes with\n`PUBLISH_STATE_NOTIFY`.\n\n- Keep the current rendition flowing while a switch is pending. Use a\n  publisher-chosen timeout and keep both subscriptions available after a\n  failed attempt.\n- If the relay can serve an eligible target Group from its beginning, send the\n  cached range on a fill fetch stream and continue live delivery immediately\n  after the fill range. Otherwise, use the Next Group path.\n- Require open-ended subscriber location filters with Group-aligned starts.\n  The publisher can replace its own temporary caps within the subscriber's\n  requested range when switching back to a rendition.\n- Keep Algorithm 0's existing field order, including `Activate switching`,\n  and use the common handoff for its track selections.\n- Assign publisher-initiated subscriptions in `REQUEST_UPDATE` after accepting\n  a paused `PUBLISH`. For individual `SUBSCRIBE`, carry the assignment and\n  `PAUSED=1` in the initial request.\n- Use `0x0D` as the proposed `SSTS_ALGORITHMS` Setup Option codepoint for\n  interoperability testing, pending IANA assignment. The transport working\n  draft uses `0x0A` for `MAX_CONTROL_MESSAGE_SIZE`, and the Subscription Flow\n  Control draft proposes `0x0B`.\n\nThe handoff depends on `SWITCH_FROM` in moq-wg/moq-transport#2070. Draft-23\nprovides the transport baseline, including fill fetch and state notifications.\nFor publisher-initiated fill, SSTS specifies how the subscriber associates a\n`FETCH_HEADER` with the existing target subscription.\n",
+      "createdAt": "2026-12-16T17:55:44Z",
+      "updatedAt": "2026-12-16T17:55:44Z",
+      "baseRepository": "wilaw/moqt-ssts",
+      "baseRefName": "main",
+      "baseRefOid": "bd4e8d1ac087c5370b621967a9e79ed5d4d09fb9",
+      "headRepository": "wilaw/moqt-ssts",
+      "headRefName": "wilaw-patch-3",
+      "headRefOid": "850945cfc2f401a5e7e6e3a16133dc5840d05079",
+      "closedAt": null,
+      "mergedAt": null,
+      "mergedBy": null,
+      "mergeCommit": null,
       "comments": [],
       "reviews": []
     }
